@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AquaPulse ESP32 — Aquaculture Water Quality Monitor</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation / Telemetry Header -->
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M18 3C18 3 7 15.2 7 22.5C7 28.85 11.92 33 18 33C24.08 33 29 28.85 29 22.5C29 15.2 18 3 18 3Z" stroke="currentColor" stroke-width="2.2" fill="rgba(6, 182, 212, 0.16)" />
+            <path d="M11.5 22.5L14.8 22.5L16.7 17.5L19.4 26.5L21.5 21.5L24.5 21.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title-row">
+            <h1>AquaPulse ESP32</h1>
+            <span class="version-pill">v1.0 • 115200 Baud</span>
+          </div>
+          <p class="brand-subtitle">Embedded IoT Aquaculture Telemetry &amp; Water Chemistry Estimator</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <div class="mode-status-pill" id="modeBadge" data-mode="demo">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="modeLabel">DEMO SIMULATOR</span>
+        </div>
+
+        <button type="button" id="connectSerialBtn" class="btn btn-primary">
+          <span class="btn-icon" aria-hidden="true">🔌</span>
+          <span id="connectSerialText">Connect ESP32 (USB)</span>
+        </button>
+
+        <button type="button" id="downloadCsvBtn" class="btn btn-secondary">
+          <span class="btn-icon" aria-hidden="true">⬇</span>
+          <span>Download CSV Log</span>
+          <span class="csv-count" id="csvCountBadge">0</span>
+        </button>
+
+        <button type="button" id="clearLogBtn" class="btn btn-ghost" title="Clear recorded CSV and chart history">
+          Clear
+        </button>
+      </div>
+    </header>
+
+    <!-- Serial API / Status Banner -->
+    <div id="statusBanner" class="status-banner hidden" role="status" aria-live="polite"></div>
+
+    <!-- Active Alarm Banner -->
+    <section id="alarmBanner" class="alarm-banner optimal" aria-live="polite">
+      <div class="alarm-banner-left">
+        <span class="alarm-pulse" aria-hidden="true"></span>
+        <div>
+          <strong id="alarmHeadline">All Water Quality Parameters Optimal</strong>
+          <p id="alarmDetails">Tank telemetry and estimated chemistry are within safe aquaculture thresholds.</p>
+        </div>
+      </div>
+      <div class="alarm-meta">
+        <span id="lastUpdateText">Last sample: --:--:--</span>
+        <span id="packetRateText">Rate: 1.0 Hz</span>
+      </div>
+    </section>
+
+    <!-- Primary Telemetry Grid -->
+    <main class="dashboard-grid">
+      <!-- Column 1-3: Measured Hardware Sensors -->
+      <section class="panel-section">
+        <div class="section-header">
+          <div>
+            <h2>Measured Hardware Telemetry</h2>
+            <p class="section-caption">Direct ESP32 ADC / digital sensor readings (or simulator inputs)</p>
+          </div>
+          <span class="origin-badge origin-hw">Hardware Sensor Input</span>
+        </div>
+
+        <div class="cards-grid cards-measured">
+          <!-- Water Level Card with Animated Tank Gauge -->
+          <article class="metric-card" id="cardWaterLevel">
+            <div class="card-top">
+              <div>
+                <span class="card-eyebrow">Ultrasonic / Float</span>
+                <h3>Water Level</h3>
+              </div>
+              <span class="state-pill state-ok" id="waterLevelStatus">OK</span>
+            </div>
+
+            <div class="tank-layout">
+              <div class="tank-gauge" aria-label="Water tank level gauge">
+                <div class="tank-threshold-line" style="bottom: 25%;" title="Minimum safe level: 25%">
+                  <span>25% min</span>
+                </div>
+                <div class="tank-fill" id="tankFill" style="height: 78%;">
+                  <div class="tank-wave"></div>
+                </div>
+                <div class="tank-scale">
+                  <span>100%</span>
+                  <span>50%</span>
+                  <span>0%</span>
+                </div>
+              </div>
+
+              <div class="tank-readout">
+                <div class="metric-value">
+                  <span id="waterLevelValue">78.0</span>
+                  <span class="metric-unit">%</span>
+                </div>
+                <p class="metric-threshold">Alert threshold: &lt; 25%</p>
+                <div class="mini-stat">
+                  <span>Headspace</span>
+                  <strong id="headspaceValue">22.0%</strong>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- TDS Card -->
+          <article class="metric-card" id="cardTds">
+            <div class="card-top">
+              <div>
+                <span class="card-eyebrow">Conductivity Probe</span>
+                <h3>Total Dissolved Solids</h3>
+              </div>
+              <span class="state-pill state-ok" id="tdsStatus">OK</span>
+            </div>
+
+            <div class="metric-value-block">
+              <div class="metric-value">
+                <span id="tdsValue">420</span>
+                <span class="metric-unit">ppm</span>
+              </div>
+              <p class="metric-threshold">Alert threshold: &gt; 1000 ppm</p>
+            </div>
+
+            <div class="range-meter">
+              <div class="range-track">
+                <div class="range-safe" style="left: 0%; width: 50%;"></div>
+                <div class="range-marker" id="tdsMarker" style="left: 21%;"></div>
+              </div>
+              <div class="range-labels">
+                <span>0</span>
+                <span>500</span>
+                <span>1000</span>
+                <span>2000 ppm</span>
+              </div>
+            </div>
+
+            <div class="card-footer-row">
+              <span>EC₂₅: <strong id="tdsEcPreview">840 µS/cm</strong></span>
+              <span>Salinity: <strong id="tdsSalPreview">0.54 ppt</strong></span>
+            </div>
+          </article>
+
+          <!-- Temperature Card -->
+          <article class="metric-card" id="cardTemp">
+            <div class="card-top">
+              <div>
+                <span class="card-eyebrow">DS18B20 Probe</span>
+                <h3>Water Temperature</h3>
+              </div>
+              <span class="state-pill state-ok" id="tempStatus">OK</span>
+            </div>
+
+            <div class="metric-value-block">
+              <div class="metric-value">
+                <span id="tempValue">27.5</span>
+                <span class="metric-unit">°C</span>
+              </div>
+              <p class="metric-threshold">Safe band: 18.0°C – 32.0°C (<span id="tempFahrenheit">81.5°F</span>)</p>
+            </div>
+
+            <div class="range-meter">
+              <div class="range-track temp-track">
+                <div class="range-safe" style="left: 26.7%; width: 46.7%;"></div>
+                <div class="range-marker" id="tempMarker" style="left: 58.3%;"></div>
+              </div>
+              <div class="range-labels">
+                <span>10°C</span>
+                <span>18°C</span>
+                <span>32°C</span>
+                <span>40°C</span>
+              </div>
+            </div>
+
+            <div class="card-footer-row">
+              <span>Kelvin: <strong id="tempKelvinPreview">300.65 K</strong></span>
+              <span>ΔT (25°C): <strong id="tempDeltaPreview">+2.5 °C</strong></span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Calculated Chemistry + Actuators Row -->
+      <section class="panel-section">
+        <div class="section-header">
+          <div>
+            <h2>Mathematically Estimated Chemistry &amp; Hardware Actuators</h2>
+            <p class="section-caption">Derived in real time via WaterChemistryModel (Benson-Krause DO &amp; Carbonate-TDS pH)</p>
+          </div>
+          <span class="origin-badge origin-math">Mathematically Estimated Values</span>
+        </div>
+
+        <div class="cards-grid cards-calculated">
+          <!-- Estimated Dissolved Oxygen -->
+          <article class="metric-card metric-card-math" id="cardDo">
+            <div class="card-top">
+              <div>
+                <span class="math-badge">Estimated via Math Model</span>
+                <h3>Estimated Dissolved Oxygen</h3>
+              </div>
+              <span class="state-pill state-ok" id="doStatus">OK</span>
+            </div>
+
+            <div class="metric-value-block">
+              <div class="metric-value">
+                <span id="doValue">7.12</span>
+                <span class="metric-unit">mg/L</span>
+              </div>
+              <p class="metric-threshold">Minimum safe threshold: &ge; 5.0 mg/L</p>
+            </div>
+
+            <div class="range-meter">
+              <div class="range-track do-track">
+                <div class="range-safe" style="left: 41.7%; width: 58.3%;"></div>
+                <div class="range-marker" id="doMarker" style="left: 59.3%;"></div>
+              </div>
+              <div class="range-labels">
+                <span>0</span>
+                <span>5.0</span>
+                <span>8.0</span>
+                <span>12.0 mg/L</span>
+              </div>
+            </div>
+
+            <div class="card-footer-row">
+              <span>Fresh Sat (DO<sub>fresh</sub>): <strong id="doFreshPreview">7.89 mg/L</strong></span>
+              <span>Aeration: <strong id="aerationPreview">92%</strong></span>
+            </div>
+          </article>
+
+          <!-- Estimated pH -->
+          <article class="metric-card metric-card-math" id="cardPh">
+            <div class="card-top">
+              <div>
+                <span class="math-badge">Estimated via Math Model</span>
+                <h3>Estimated Water pH</h3>
+              </div>
+              <span class="state-pill state-ok" id="phStatus">OK</span>
+            </div>
+
+            <div class="metric-value-block">
+              <div class="metric-value">
+                <span id="phValue">8.19</span>
+                <span class="metric-unit">pH</span>
+              </div>
+              <p class="metric-threshold">Safe aquaculture band: 6.5 – 8.5 pH</p>
+            </div>
+
+            <div class="ph-scale-container">
+              <div class="ph-scale-bar">
+                <div class="ph-safe-window" title="Optimal band: 6.5 - 8.5"></div>
+                <div class="ph-needle" id="phNeedle" style="left: 58.5%;">
+                  <span class="ph-needle-tip"></span>
+                </div>
+              </div>
+              <div class="ph-scale-ticks">
+                <span>0</span>
+                <span>3</span>
+                <span>6.5</span>
+                <span>7</span>
+                <span>8.5</span>
+                <span>11</span>
+                <span>14</span>
+              </div>
+            </div>
+
+            <div class="card-footer-row">
+              <span>Est. Alkalinity: <strong id="alkPreview">147 mg/L</strong></span>
+              <span>Temp Shift: <strong id="phShiftPreview">-0.038</strong></span>
+            </div>
+          </article>
+
+          <!-- Actuator Status Card -->
+          <article class="metric-card actuator-card" id="cardActuators">
+            <div class="card-top">
+              <div>
+                <span class="card-eyebrow" id="actuatorSourceLabel">Auto-Triggered (Demo)</span>
+                <h3>ESP32 Alert Actuators</h3>
+              </div>
+              <span class="state-pill state-ok" id="actuatorSummaryPill">STANDBY</span>
+            </div>
+
+            <div class="actuators-list">
+              <div class="actuator-row" id="ledRow" data-active="false">
+                <div class="actuator-visual">
+                  <span class="led-indicator" id="ledIndicator" aria-hidden="true"></span>
+                </div>
+                <div class="actuator-info">
+                  <strong>Warning LED</strong>
+                  <span id="ledStateText">OFF — Nominal</span>
+                </div>
+                <span class="gpio-tag">GPIO 2</span>
+              </div>
+
+              <div class="actuator-row" id="buzzerRow" data-active="false">
+                <div class="actuator-visual">
+                  <div class="buzzer-indicator" id="buzzerIndicator" aria-hidden="true">
+                    <span>🔊</span>
+                    <i class="sound-ring"></i>
+                  </div>
+                </div>
+                <div class="actuator-info">
+                  <strong>Piezo Buzzer</strong>
+                  <span id="buzzerStateText">MUTED — Standby</span>
+                </div>
+                <span class="gpio-tag">GPIO 15</span>
+              </div>
+            </div>
+
+            <div class="actuator-footer">
+              <label class="audio-toggle">
+                <input type="checkbox" id="browserAudioToggle" />
+                <span>Enable browser alert beep</span>
+              </label>
+              <span class="breach-count" id="breachCountText">0 breaches</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Interactive Simulator + Transparent Math Inspector -->
+      <section class="split-grid">
+        <!-- Simulator & Controls -->
+        <article class="panel-card" id="simulatorPanel">
+          <div class="panel-header">
+            <div>
+              <h2>Simulator &amp; Calibration Controls</h2>
+              <p class="section-caption">Adjust inputs in Demo Mode or tune Aeration Factor in both modes</p>
+            </div>
+            <label class="switch-control" title="Apply gentle real-time fluctuations around slider values in Demo Mode">
+              <input type="checkbox" id="autoSimToggle" checked />
+              <span class="switch-slider"></span>
+              <span class="switch-label">Auto-Simulate</span>
+            </label>
+          </div>
+
+          <div class="sliders-stack">
+            <div class="slider-group">
+              <div class="slider-label-row">
+                <label for="sliderWaterLevel">Water Level (%)</label>
+                <span class="slider-readout" id="sliderWaterLevelVal">78.0%</span>
+              </div>
+              <input type="range" id="sliderWaterLevel" min="0" max="100" step="0.5" value="78" />
+              <div class="slider-ticks"><span>0%</span><span>25% (Alert)</span><span>100%</span></div>
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-label-row">
+                <label for="sliderTds">TDS (ppm)</label>
+                <span class="slider-readout" id="sliderTdsVal">420 ppm</span>
+              </div>
+              <input type="range" id="sliderTds" min="0" max="2000" step="5" value="420" />
+              <div class="slider-ticks"><span>0 ppm</span><span>1000 ppm (Alert)</span><span>2000 ppm</span></div>
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-label-row">
+                <label for="sliderTemp">Temperature (°C)</label>
+                <span class="slider-readout" id="sliderTempVal">27.5 °C</span>
+              </div>
+              <input type="range" id="sliderTemp" min="10" max="40" step="0.1" value="27.5" />
+              <div class="slider-ticks"><span>10°C</span><span>18°C–32°C Safe</span><span>40°C</span></div>
+            </div>
+
+            <div class="slider-group slider-group-highlight">
+              <div class="slider-label-row">
+                <label for="sliderAeration">Tank Aeration Factor (DO Multiplier)</label>
+                <span class="slider-readout" id="sliderAerationVal">0.92</span>
+              </div>
+              <input type="range" id="sliderAeration" min="0.50" max="1.10" step="0.01" value="0.92" />
+              <div class="slider-ticks"><span>0.50 (Stagnant)</span><span>0.92 (Default Tank)</span><span>1.10 (Supersat)</span></div>
+            </div>
+          </div>
+
+          <div class="presets-row">
+            <span class="presets-title">Test Scenarios:</span>
+            <button type="button" class="preset-btn" data-preset="optimal">Optimal Tank</button>
+            <button type="button" class="preset-btn" data-preset="low-water">Low Water (&lt;25%)</button>
+            <button type="button" class="preset-btn" data-preset="heat-stress">Heat + Low DO</button>
+            <button type="button" class="preset-btn" data-preset="high-tds">High TDS + pH</button>
+          </div>
+        </article>
+
+        <!-- Transparent WaterChemistryModel Math Card -->
+        <article class="panel-card math-inspector-card">
+          <div class="panel-header">
+            <div>
+              <h2>WaterChemistryModel — Live Formula Inspector</h2>
+              <p class="section-caption">Real-time intermediate variables &amp; equations (Mathematically Estimated)</p>
+            </div>
+            <span class="math-badge">Benson-Krause + Carbonate</span>
+          </div>
+
+          <div class="intermediates-grid">
+            <div class="intermediate-box">
+              <span class="inter-label">Temp-Compensated EC<sub>25</sub></span>
+              <strong class="inter-value" id="mathEc25">840.0 µS/cm</strong>
+              <code class="inter-formula">TDS / 0.5</code>
+            </div>
+            <div class="intermediate-box">
+              <span class="inter-label">Practical Salinity (S)</span>
+              <strong class="inter-value" id="mathSalinity">0.538 ppt</strong>
+              <code class="inter-formula">0.00064 × EC₂₅</code>
+            </div>
+            <div class="intermediate-box">
+              <span class="inter-label">Kelvin Temp (T<sub>K</sub>)</span>
+              <strong class="inter-value" id="mathKelvin">300.65 K</strong>
+              <code class="inter-formula">T + 273.15</code>
+            </div>
+            <div class="intermediate-box">
+              <span class="inter-label">Freshwater Sat (DO<sub>fresh</sub>)</span>
+              <strong class="inter-value" id="mathDoFresh">7.893 mg/L</strong>
+              <code class="inter-formula">exp(ln DO_fresh)</code>
+            </div>
+            <div class="intermediate-box">
+              <span class="inter-label">Salinity Factor (F<sub>S</sub>)</span>
+              <strong class="inter-value" id="mathFs">0.9971</strong>
+              <code class="inter-formula">exp(-S · Weiss(T_K))</code>
+            </div>
+            <div class="intermediate-box">
+              <span class="inter-label">Est. Alkalinity (CaCO<sub>3</sub>)</span>
+              <strong class="inter-value" id="mathAlk">147.0 mg/L</strong>
+              <code class="inter-formula">clamp(0.35 × TDS, 10, 450)</code>
+            </div>
+          </div>
+
+          <div class="formula-breakdown">
+            <div class="formula-block">
+              <div class="formula-title">1. Benson-Krause Oxygen Saturation &amp; Salinity Correction</div>
+              <pre id="formulaDoLive">ln(DO_fresh) = -139.34411 + 1.575701e5/T_K - 6.642308e7/T_K² + 1.243800e10/T_K³ - 8.621949e11/T_K⁴
+DO_est = DO_fresh × F_S × AerationFactor</pre>
+            </div>
+            <div class="formula-block">
+              <div class="formula-title">2. Carbonate-TDS Equilibrium &amp; Temperature pH Shift</div>
+              <pre id="formulaPhLive">pH_est = clamp(6.45 + 0.68 × log10(max(TDS, 10)) - 0.015 × (T - 25), 5.5, 9.2)</pre>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- Live Rolling Trend Chart -->
+      <section class="panel-card chart-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Live Water Quality Trend Graph</h2>
+            <p class="section-caption">Rolling 60-sample window for Temperature (°C), TDS (ppm), Estimated DO (mg/L), and Estimated pH</p>
+          </div>
+          <div class="chart-legend-note">
+            <span>Left Axis: °C / mg/L / pH</span>
+            <span>•</span>
+            <span>Right Axis: TDS (ppm)</span>
+          </div>
+        </div>
+        <div class="chart-wrapper">
+          <canvas id="trendChart" aria-label="Live water quality trend chart"></canvas>
+        </div>
+      </section>
+
+      <!-- Serial Stream & Telemetry Log Preview -->
+      <section class="panel-card serial-console-card">
+        <div class="panel-header">
+          <div>
+            <h2>Serial Packet &amp; Telemetry Stream</h2>
+            <p class="section-caption">Supports newline-delimited JSON or comma-separated fallback (e.g. <code>78,420,27.5,0,0</code>)</p>
+          </div>
+          <span class="packet-counter" id="packetCounter">Packets: 0</span>
+        </div>
+        <div class="serial-log" id="serialLog" aria-live="off"></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>
+        <strong>AquaPulse ESP32</strong> — Static IoT Dashboard (Web Serial API @ 115200 baud + Interactive Simulator).
+        DO and pH are <em>mathematically estimated</em> from Temperature &amp; TDS using Benson-Krause &amp; Carbonate-TDS equilibrium equations.
+      </p>
+    </footer>
+  </div>
+</body>
+</html>
